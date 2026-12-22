@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Day 8 — Audio Visualizer</title>
+  <style>
+    :root {
+      --bg: #070812;
+      --panel: rgba(16, 18, 36, 0.72);
+      --border: rgba(255, 255, 255, 0.12);
+      --text: #eef1ff;
+      --muted: #98a2c8;
+      --accent: #00f5d4;
+      --accent-2: #b5179e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background: radial-gradient(circle at 50% 45%, #121530 0%, var(--bg) 70%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    canvas {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+    }
+
+    /* Glassmorphic floating top & bottom bars */
+    .hud-top,
+    .hud-bottom {
+      position: fixed;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 2;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--panel);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.45);
+      max-width: calc(100vw - 24px);
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .hud-top {
+      top: 18px;
+    }
+
+    .hud-bottom {
+      bottom: 20px;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+      padding-right: 10px;
+      border-right: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--muted);
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+
+    .dot.live {
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent);
+    }
+
+    .group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    button,
+    .file-label {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.12s ease, background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+      white-space: nowrap;
+    }
+
+    button:hover,
+    .file-label:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.28);
+      transform: translateY(-1px);
+    }
+
+    button:active,
+    .file-label:active {
+      transform: translateY(0);
+    }
+
+    button.active {
+      background: linear-gradient(135deg, var(--accent), #4cc9f0);
+      color: #061018;
+      border-color: transparent;
+      box-shadow: 0 0 18px rgba(0, 245, 212, 0.4);
+    }
+
+    button.primary {
+      background: linear-gradient(135deg, var(--accent-2), #7209b7);
+      border-color: transparent;
+      box-shadow: 0 0 18px rgba(181, 23, 158, 0.4);
+    }
+
+    button.danger {
+      color: #ff8fa3;
+      border-color: rgba(255, 143, 163, 0.3);
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    .status {
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 1.1em;
+    }
+
+    .player-row {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      width: min(500px, 84vw);
+    }
+
+    .player-row.visible {
+      display: flex;
+    }
+
+    .time {
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 36px;
+      text-align: center;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 13px;
+      height: 13px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(0, 245, 212, 0.7);
+    }
+
+    #seek {
+      flex: 1;
+    }
+
+    #volume {
+      width: 72px;
+    }
+
+    @media (max-width: 600px) {
+      .brand {
+        border-right: none;
+        padding-right: 0;
+        width: 100%;
+        justify-content: center;
+      }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <!-- Top Bar: Brand + Visualizer Modes -->
+  <header class="hud-top">
+    <div class="brand">
+      <span id="liveDot" class="dot"></span>
+      <span>Audio Visualizer</span>
+    </div>
+    <div class="group" id="modeButtons">
+      <button data-mode="bars" class="active">Bars</button>
+      <button data-mode="radial">Radial</button>
+      <button data-mode="wave">Wave</button>
+    </div>
+  </header>
+
+  <!-- Bottom Bar: Audio Sources + File Controls -->
+  <footer class="hud-bottom">
+    <div class="group">
+      <button id="demoBtn" class="primary">▶ Demo Beat</button>
+      <label class="file-label" for="fileInput">📁 Upload Audio</label>
+      <input id="fileInput" type="file" accept="audio/*" />
+      <button id="micBtn">🎙 Use Mic</button>
+      <button id="stopBtn" class="danger">■ Stop</button>
+    </div>
+
+    <div id="playerRow" class="player-row">
+      <button id="playPauseBtn" style="padding: 5px 10px;">⏸</button>
+      <span id="curTime" class="time">0:00</span>
+      <input id="seek" type="range" min="0" max="100" value="0" step="0.1" />
+      <span id="durTime" class="time">0:00</span>
+      <span style="font-size: 0.85rem;">🔊</span>
+      <input id="volume" type="range" min="0" max="1" value="0.8" step="0.01" />
+    </div>
+
+    <div id="status" class="status">Pick a source below to wake up the canvas ✨</div>
+  </footer>
+
+  <audio id="audioEl" crossorigin="anonymous"></audio>
+
+  <script>
+    // ---------- DOM References ----------
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    const audioEl = document.getElementById("audioEl");
+    const liveDot = document.getElementById("liveDot");
+    const statusEl = document.getElementById("status");
+    const modeButtons = document.querySelectorAll("#modeButtons button");
+    const demoBtn = document.getElementById("demoBtn");
+    const fileInput = document.getElementById("fileInput");
+    const micBtn = document.getElementById("micBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const playerRow = document.getElementById("playerRow");
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const seek = document.getElementById("seek");
+    const curTime = document.getElementById("curTime");
+    const durTime = document.getElementById("durTime");
+    const volumeSlider = document.getElementById("volume");
+
+    // ---------- Canvas Sizing (HiDPI crispness) ----------
+    let width = 0;
+    let height = 0;
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener("resize", resizeCanvas);
+    resizeCanvas();
+
+    // ---------- Web Audio State ----------
+    let audioCtx = null;
+    let analyser = null;
+    let freqData = null; // frequency spectrum (0–255)
+    let timeData = null; // waveform samples (0–255, centered at 128)
+    let peaks = [];      // falling peak caps for Bars mode
+
+    let fileSource = null;
+    let fileObjectUrl = null;
+    let micStream = null;
+    let micSource = null;
+    let demoTimer = null;
+    let demoGain = null;
+    let noiseBuffer = null;
+
+    let activeSource = null; // "demo" | "file" | "mic" | null
+    let mode = "bars";       // "bars" | "radial" | "wave"
+    let hueOffset = 0;
+    let idleTime = 0;
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+
+        analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;              // 256 frequency bins
+        analyser.smoothingTimeConstant = 0.82;
+
+        freqData = new Uint8Array(analyser.frequencyBinCount);
+        timeData = new Uint8Array(analyser.fftSize);
+        peaks = new Array(analyser.frequencyBinCount).fill(0);
+
+        // Pre-build a short white noise buffer for snare/hi-hats in the demo synth
+        const len = audioCtx.sampleRate * 0.4;
+        noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+        const out = noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          out[i] = Math.random() * 2 - 1;
+        }
+      }
+
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    function setStatus(msg, isLive = false) {
+      statusEl.textContent = msg;
+      liveDot.classList.toggle("live", isLive);
+    }
+
+    // ---------- Stop Any Active Source Cleanly ----------
+    function stopAll() {
+      // Stop demo sequencer
+      if (demoTimer) {
+        clearInterval(demoTimer);
+        demoTimer = null;
+      }
+      if (demoGain) {
+        try { demoGain.disconnect(); } catch {}
+        demoGain = null;
+      }
+
+      // Pause uploaded file
+      audioEl.pause();
+      playerRow.classList.remove("visible");
+
+      // Stop microphone tracks (avoids leaving mic indicator on)
+      if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+      }
+      if (micSource) {
+        try { micSource.disconnect(); } catch {}
+        micSource = null;
+      }
+
+      activeSource = null;
+      setStatus("Stopped. Pick a source to play again.", false);
+    }
+
+    // ---------- 1. Built-in Demo Synth Beat (125 BPM) ----------
+    function startDemoBeat() {
+      stopAll();
+      initAudio();
+
+      demoGain = audioCtx.createGain();
+      demoGain.gain.value = parseFloat(volumeSlider.value) * 0.7;
+      // Route to both analyser (visuals) and speakers (sound)
+      demoGain.connect(analyser);
+      demoGain.connect(audioCtx.destination);
+
+      const bassNotes = [110, 0, 110, 130.81, 146.83, 0, 130.81, 110, 98, 0, 98, 110, 130.81, 0, 146.83, 164.81];
+      const arpNotes  = [440, 523.25, 659.25, 523.25, 587.33, 659.25, 783.99, 659.25, 392, 493.88, 587.33, 493.88, 523.25, 659.25, 783.99, 880];
+
+      let step = 0;
+
+      function triggerKick(t) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(150, t);
+        osc.frequency.exponentialRampToValueAtTime(42, t + 0.14);
+        gain.gain.setValueAtTime(1.0, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+        osc.connect(gain).connect(demoGain);
+        osc.start(t);
+        osc.stop(t + 0.33);
+      }
+
+      function triggerSnare(t) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "bandpass";
+        filter.frequency.value = 1800;
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(0.45, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+        src.connect(filter).connect(gain).connect(demoGain);
+        src.start(t);
+        src.stop(t + 0.17);
+      }
+
+      function triggerHat(t, accent) {
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = "highpass";
+        filter.frequency.value = 7200;
+        const gain = audioCtx.createGain();
+        gain.gain.setValueAtTime(accent ? 0.18 : 0.08, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + (accent ? 0.07 : 0.04));
+        src.connect(filter).connect(gain).connect(demoGain);
+        src.start(t);
+        src.stop(t + 0.08);
+      }
+
+      function triggerBass(t, freq) {
+        if (!freq) return;
+        const osc = audioCtx.createOscillator();
+        const filter = audioCtx.createBiquadFilter();
+        const gain = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(freq, t);
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(900, t);
+        filter.frequency.exponentialRampToValueAtTime(180, t + 0.16);
+        gain.gain.setValueAtTime(0.28, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+        osc.connect(filter).connect(gain).connect(demoGain);
+        osc.start(t);
+        osc.stop(t + 0.19);
+      }
+
+      function triggerArp(t, freq) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.09, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(gain).connect(demoGain);
+        osc.start(t);
+        osc.stop(t + 0.15);
+      }
+
+      function tick() {
+        const t = audioCtx.currentTime + 0.02;
+        const s = step % 16;
+        if (s % 4 === 0) triggerKick(t);
+        if (s === 4 || s === 12) triggerSnare(t);
+        if (s % 2 === 0 || s % 4 === 2) triggerHat(t, s % 4 === 2);
+        triggerBass(t, bassNotes[s]);
+        if (s % 2 === 1) triggerArp(t, arpNotes[s]);
+        step++;
+      }
+
+      tick();
+      demoTimer = setInterval(tick, 120); // 16th notes at 125 BPM
+      activeSource = "demo";
+      setStatus("Playing built-in 125 BPM synth groove", true);
+    }
+
+    // ---------- 2. Local Audio File Upload ----------
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      stopAll();
+      initAudio();
+
+      if (fileObjectUrl) URL.revokeObjectURL(fileObjectUrl);
+      fileObjectUrl = URL.createObjectURL(file);
+      audioEl.src = fileObjectUrl;
+      audioEl.volume = parseFloat(volumeSlider.value);
+
+      // MediaElementSource can only be created ONCE per <audio> element
+      if (!fileSource) {
+        fileSource = audioCtx.createMediaElementSource(audioEl);
+        fileSource.connect(analyser);
+        fileSource.connect(audioCtx.destination);
+      }
+
+      try {
+        await audioEl.play();
+        activeSource = "file";
+        playerRow.classList.add("visible");
+        playPauseBtn.textContent = "⏸";
+        setStatus(`Now playing: ${file.name}`, true);
+      } catch (err) {
+        setStatus("Could not play that audio file.", false);
+        console.error(err);
+      }
+      fileInput.value = "";
+    });
+
+    // ---------- 3. Microphone Input ----------
+    async function startMic() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setStatus("Microphone API isn't supported in this browser/context.", false);
+        return;
+      }
+
+      stopAll();
+      initAudio();
+
+      try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        micSource = audioCtx.createMediaStreamSource(micStream);
+        // IMPORTANT: Connect ONLY to analyser (never destination) to prevent screeching feedback!
+        micSource.connect(analyser);
+        activeSource = "mic";
+        setStatus("Listening to microphone — clap, hum, or play music!", true);
+      } catch (err) {
+        setStatus("Microphone access denied or unavailable.", false);
+        console.error(err);
+      }
+    }
+
+    // ---------- UI Event Wiring ----------
+    demoBtn.addEventListener("click", startDemoBeat);
+    micBtn.addEventListener("click", startMic);
+    stopBtn.addEventListener("click", stopAll);
+
+    modeButtons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        modeButtons.forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        mode = btn.dataset.mode;
+      });
+    });
+
+    playPauseBtn.addEventListener("click", () => {
+      if (audioEl.paused) {
+        audioEl.play();
+        playPauseBtn.textContent = "⏸";
+        liveDot.classList.add("live");
+      } else {
+        audioEl.pause();
+        playPauseBtn.textContent = "▶";
+        liveDot.classList.remove("live");
+      }
+    });
+
+    function formatTime(sec) {
+      if (!Number.isFinite(sec)) return "0:00";
+      const m = Math.floor(sec / 60);
+      const s = Math.floor(sec % 60).toString().padStart(2, "0");
+      return `${m}:${s}`;
+    }
+
+    audioEl.addEventListener("timeupdate", () => {
+      curTime.textContent = formatTime(audioEl.currentTime);
+      durTime.textContent = formatTime(audioEl.duration);
+      if (audioEl.duration) {
+        seek.value = (audioEl.currentTime / audioEl.duration) * 100;
+      }
+    });
+
+    seek.addEventListener("input", () => {
+      if (audioEl.duration) {
+        audioEl.currentTime = (seek.value / 100) * audioEl.duration;
+      }
+    });
+
+    volumeSlider.addEventListener("input", () => {
+      const v = parseFloat(volumeSlider.value);
+      audioEl.volume = v;
+      if (demoGain) demoGain.gain.value = v * 0.7;
+    });
+
+    // ---------- Helper: Compute Average Bass Energy ----------
+    function getBassEnergy() {
+      if (!freqData) return 0;
+      let sum = 0;
+      const count = 12;
+      for (let i = 0; i < count; i++) sum += freqData[i];
+      return sum / (count * 255);
+    }
+
+    // ---------- Draw Modes ----------
+    function drawBars(isIdle) {
+      const barCount = 72;
+      const usableBins = Math.floor((freqData ? freqData.length : 128) * 0.68);
+      const totalW = Math.min(width * 0.88, 1080);
+      const startX = (width - totalW) / 2;
+      const slot = totalW / barCount;
+      const barW = slot * 0.66;
+      const baseY = height * 0.56;
+      const maxH = height * 0.34;
+
+      for (let i = 0; i < barCount; i++) {
+        let norm;
+        if (isIdle) {
+          norm = 0.08 + 0.06 * Math.sin(idleTime * 2.1 + i * 0.28) + 0.03 * Math.cos(idleTime * 1.3 - i * 0.15);
+        } else {
+          const binIndex = Math.floor((i / barCount) * usableBins);
+          norm = freqData[binIndex] / 255;
+        }
+
+        const barH = Math.max(4, norm * maxH);
+        const x = startX + i * slot;
+        const hue = (hueOffset + (i / barCount) * 160) % 360;
+
+        // Track falling peak caps
+        if (!peaks[i] || barH > peaks[i]) peaks[i] = barH;
+        else peaks[i] = Math.max(4, peaks[i] - 2.4);
+
+        const grad = ctx.createLinearGradient(0, baseY - barH, 0, baseY);
+        grad.addColorStop(0, `hsl(${hue}, 100%, 66%)`);
+        grad.addColorStop(1, `hsl(${(hue + 50) % 360}, 95%, 45%)`);
+
+        ctx.shadowColor = `hsl(${hue}, 100%, 58%)`;
+        ctx.shadowBlur = isIdle ? 6 : 14;
+        ctx.fillStyle = grad;
+
+        // Main bar (rounded top)
+        ctx.beginPath();
+        ctx.roundRect(x, baseY - barH, barW, barH, 4);
+        ctx.fill();
+
+        // Floating peak cap
+        ctx.fillStyle = `hsla(${hue}, 100%, 88%, 0.9)`;
+        ctx.fillRect(x, baseY - peaks[i] - 5, barW, 3);
+
+        // Soft mirror reflection
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = `hsla(${hue}, 100%, 60%, 0.16)`;
+        ctx.beginPath();
+        ctx.roundRect(x, baseY + 4, barW, barH * 0.36, 4);
+        ctx.fill();
+      }
+      ctx.shadowBlur = 0;
+    }
+
+    function drawRadial(isIdle) {
+      const cx = width / 2;
+      const cy = height / 2 - 8;
+      const bass = isIdle ? 0.08 + 0.04 * Math.sin(idleTime * 2) : getBassEnergy();
+      const baseR = Math.min(width, height) * 0.17 + bass * 28;
+      const bars = 96;
+      const usableBins = Math.floor((freqData ? freqData.length : 128) * 0.7);
+
+      // Soft pulsing core glow
+      const glow = ctx.createRadialGradient(cx, cy, baseR * 0.2, cx, cy, baseR * 2.1);
+      glow.addColorStop(0, `hsla(${(hueOffset + 180) % 360}, 100%, 60%, ${0.22 + bass * 0.35})`);
+      glow.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR * 2.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Inner ring outline
+      ctx.strokeStyle = `hsla(${hueOffset}, 100%, 72%, 0.65)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR - 6, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Radial frequency spikes
+      for (let i = 0; i < bars; i++) {
+        let norm;
+        if (isIdle) {
+          norm = 0.08 + 0.05 * Math.sin(idleTime * 2.5 + i * 0.35);
+        } else {
+          // Mirror symmetrically around the circle
+          const mirror = i < bars / 2 ? i : bars - 1 - i;
+          const binIndex = Math.floor((mirror / (bars / 2)) * usableBins);
+          norm = freqData[binIndex] / 255;
+        }
+
+        const angle = (i / bars) * Math.PI * 2 - Math.PI / 2 + idleTime * 0.18;
+        const len = 8 + norm * Math.min(width, height) * 0.22;
+        const x1 = cx + Math.cos(angle) * baseR;
+        const y1 = cy + Math.sin(angle) * baseR;
+        const x2 = cx + Math.cos(angle) * (baseR + len);
+        const y2 = cy + Math.sin(angle) * (baseR + len);
+
+        const hue = (hueOffset + (i / bars) * 360) % 360;
+        ctx.strokeStyle = `hsl(${hue}, 100%, 64%)`;
+        ctx.shadowColor = `hsl(${hue}, 100%, 60%)`;
+        ctx.shadowBlur = isIdle ? 4 : 12;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+    }
+
+    function drawWave(isIdle) {
+      const cy = height / 2 - 8;
+      const amp = height * 0.24;
+      const points = timeData ? timeData.length : 256;
+      const slice = width / (points - 1);
+
+      // Draw 3 layered glowing echoes
+      for (let layer = 2; layer >= 0; layer--) {
+        const hue = (hueOffset + layer * 48) % 360;
+        ctx.beginPath();
+        for (let i = 0; i < points; i++) {
+          const x = i * slice;
+          let v;
+          if (isIdle) {
+            v = Math.sin(i * 0.045 + idleTime * (2.2 + layer * 0.5)) * 0.14 * Math.sin((i / points) * Math.PI);
+          } else {
+            v = (timeData[i] - 128) / 128;
+          }
+          const y = cy + v * amp * (1 - layer * 0.18) + layer * Math.sin(idleTime * 3 + i * 0.03) * 8;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+
+        ctx.strokeStyle = layer === 0
+          ? `hsl(${hue}, 100%, 72%)`
+          : `hsla(${hue}, 100%, 60%, ${0.42 - layer * 0.12})`;
+        ctx.lineWidth = layer === 0 ? 3.5 : 2;
+        ctx.shadowColor = `hsl(${hue}, 100%, 60%)`;
+        ctx.shadowBlur = layer === 0 ? 18 : 8;
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+    }
+
+    // ---------- Main Animation Loop ----------
+    function render() {
+      requestAnimationFrame(render);
+      idleTime += 0.016;
+      hueOffset = (hueOffset + 0.45) % 360;
+
+      // Translucent clear creates subtle motion trails
+      ctx.fillStyle = mode === "wave" ? "rgba(7, 8, 18, 0.28)" : "rgba(7, 8, 18, 0.42)";
+      ctx.fillRect(0, 0, width, height);
+
+      const isIdle = !activeSource || (activeSource === "file" && audioEl.paused);
+
+      if (!isIdle && analyser) {
+        analyser.getByteFrequencyData(freqData);
+        analyser.getByteTimeDomainData(timeData);
+
+        // Bass-reactive ambient vignette
+        const bass = getBassEnergy();
+        if (bass > 0.05) {
+          const bgGlow = ctx.createRadialGradient(
+            width / 2, height / 2, 20,
+            width / 2, height / 2, Math.max(width, height) * 0.65
+          );
+          bgGlow.addColorStop(0, `hsla(${(hueOffset + 140) % 360}, 90%, 55%, ${bass * 0.14})`);
+          bgGlow.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = bgGlow;
+          ctx.fillRect(0, 0, width, height);
+        }
+      }
+
+      if (mode === "bars") drawBars(isIdle);
+      else if (mode === "radial") drawRadial(isIdle);
+      else drawWave(isIdle);
+    }
+
+    render();
+  </script>
+</body>
+</html>
